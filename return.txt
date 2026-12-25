@@ -1,0 +1,102 @@
+// ==UserScript==
+// @name         Return Item Alert
+// @match        https://babylon.mynt.myntra.com/*
+// @run-at       document-end
+// @grant        GM_xmlhttpRequest
+// @connect      google.com
+// @connect      googleusercontent.com
+// @connect      accounts.google.com
+// ==/UserScript==
+
+
+(() => {
+  try {
+    const SHEET_CSV  = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTPXbU-NrIANnN9nKTZ8IZrO2ztepmmBCN4mHMPc1vSJzCXXqhLnV1VQTVJu0KQwAw4xzqQxUIQ-KvT/pub?gid=0&single=true&output=csv';
+    const HAS_HEADER = true;    // sheet ki pehli row heading hai to true, warna false
+    const SELECTOR   = '';      // item code wala element, jaise '#itemCode'. Khali = poora page scan
+    const REFRESH_MS = 30000;   // sheet har 30 second mein dobara load
+    const POPUP_MS   = 1000;    // popup kitni der dikhe (1000 = 1 second)
+
+
+    // status box (neeche-right)
+    const badge = document.createElement('div');
+    badge.style.cssText = 'position:fixed;bottom:8px;right:8px;z-index:2147483647;background:#222;color:#fff;font:12px sans-serif;padding:4px 8px;border-radius:4px';
+    badge.textContent = 'Return script: loading...';
+    document.documentElement.append(badge);
+
+
+    let returns = new Set();
+
+
+    const load = () => GM_xmlhttpRequest({
+      method: 'GET',
+      url: SHEET_CSV + (SHEET_CSV.includes('?') ? '&' : '?') + 't=' + Date.now(),
+      onload: r => {
+        if (r.status !== 200) { badge.textContent = 'Sheet HTTP ' + r.status; return; }
+        if (/<html/i.test(r.responseText.slice(0, 300))) { badge.textContent = 'Sheet: login page aaya'; return; }
+        const rows = r.responseText.split('\n');
+        if (HAS_HEADER) rows.shift();
+        returns = new Set(
+          rows.map(l => l.split(',')[0].replace(/"/g, '').trim().toUpperCase())
+              .filter(Boolean)
+        );
+        badge.textContent = 'Return script: ' + returns.size + ' codes loaded';
+      },
+      onerror: e => { badge.textContent = 'FAILED: ' + (e.error || e.statusText || 'unknown'); },
+      ontimeout: () => { badge.textContent = 'Sheet load TIMEOUT'; },
+    });
+    load();
+    setInterval(load, REFRESH_MS);
+
+
+    const findCode = text =>
+      text.toUpperCase().split(/[\s,;:|]+/).find(t => returns.has(t));
+
+
+    const getHit = () => {
+      const el = SELECTOR && document.querySelector(SELECTOR);
+      const text = SELECTOR
+        ? (el?.value ?? el?.textContent ?? '')
+        : document.body.innerText + ' ' + [...document.querySelectorAll('input,textarea')].map(e => e.value).join(' ');
+      return findCode(text);
+    };
+
+
+    const show = code => {
+      document.getElementById('ret-alert')?.remove();
+      const d = document.createElement('div');
+      d.id = 'ret-alert';
+      d.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(200,0,0,.92);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font:bold 48px sans-serif;text-align:center';
+      d.textContent = '⚠ RETURN ITEM';
+      const c = document.createElement('div');
+      c.style.cssText = 'font-size:28px;margin:16px';
+      c.textContent = code;
+      const b = document.createElement('button');
+      b.textContent = 'OK';
+      b.style.cssText = 'font-size:24px;padding:8px 24px';
+      b.onclick = () => d.remove();
+      d.append(c, b);
+      document.documentElement.append(d);
+      setTimeout(() => d.remove(), POPUP_MS);   // apne aap hat jaye
+    };
+
+
+    // scan ke Enter dabte hi box ka code turant check
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || !e.target.value) return;
+      const t = findCode(e.target.value);
+      if (t) show(t);
+    }, true);
+
+
+    // page par dikhte code ko bhi check karte raho
+    let last = '';
+    setInterval(() => {
+      const hit = getHit() || '';
+      if (hit && hit !== last) show(hit);   // ek code par ek baar popup
+      last = hit;
+    }, 500);
+  } catch (err) {
+    alert('Return script error: ' + err.message);
+  }
+})();
